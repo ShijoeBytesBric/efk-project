@@ -25,7 +25,7 @@ install_eck() {
   log "Installing ECK ${ECK_VERSION}"
   kubectl apply -f "https://download.elastic.co/downloads/eck/${ECK_VERSION}/crds.yaml"
   kubectl apply -f "https://download.elastic.co/downloads/eck/${ECK_VERSION}/operator.yaml"
-  kubectl -n elastic-system rollout status deployment/elastic-operator --timeout=300s
+  kubectl -n elastic-system rollout status statefulset/elastic-operator --timeout=300s
 }
 
 deploy_core() {
