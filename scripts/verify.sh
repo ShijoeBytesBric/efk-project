@@ -21,8 +21,9 @@ done
 for resource in "deployment/api" "deployment/worker"; do
   if kubectl -n apps rollout status "$resource" --timeout=5s >/dev/null 2>&1; then pass "$resource available"; else fail "$resource unavailable"; fi
 done
-if kubectl -n logging wait --for=condition=Ready elasticsearch/efk-search --timeout=5s >/dev/null 2>&1; then pass "Elasticsearch Ready"; else fail "Elasticsearch not Ready"; fi
-if kubectl -n logging wait --for=condition=Ready kibana/efk-kibana --timeout=5s >/dev/null 2>&1; then pass "Kibana Ready"; else fail "Kibana not Ready"; fi
+if kubectl -n logging wait --for=jsonpath='{.status.phase}'=Ready elasticsearch/efk-search --timeout=5s >/dev/null 2>&1 &&
+   kubectl -n logging wait --for=jsonpath='{.status.health}'=green elasticsearch/efk-search --timeout=5s >/dev/null 2>&1; then pass "Elasticsearch Ready and green"; else fail "Elasticsearch not Ready and green"; fi
+if kubectl -n logging wait --for=jsonpath='{.status.health}'=green kibana/efk-kibana --timeout=5s >/dev/null 2>&1; then pass "Kibana green"; else fail "Kibana not green"; fi
 if kubectl -n logging rollout status daemonset/fluent-bit --timeout=5s >/dev/null 2>&1; then pass "Fluent Bit DaemonSet ready"; else fail "Fluent Bit DaemonSet not ready"; fi
 
 if kubectl -n logging get networkpolicy elasticsearch-ingress >/dev/null 2>&1; then pass "Elasticsearch NetworkPolicy exists"; else fail "Elasticsearch NetworkPolicy missing"; fi
@@ -38,7 +39,7 @@ if [[ -z "${password}" ]]; then fail "could not retrieve Elasticsearch bootstrap
     sleep 1
   done
   health="$(curl --silent --show-error --fail --resolve efk-search-es-http.logging.svc:19201:127.0.0.1 --cacert "${TMP_DIR}/ca.crt" -u "elastic:${password}" "${ES_URL}/_cluster/health" 2>/dev/null | jq -r '.status // "unknown"' || echo unknown)"
-  if [[ "${health}" == green || "${health}" == yellow ]]; then pass "Elasticsearch cluster health is ${health}"; else fail "Elasticsearch cluster health is ${health}"; fi
+  if [[ "${health}" == green ]]; then pass "Elasticsearch cluster health is ${health}"; else fail "Elasticsearch cluster health is ${health}"; fi
 
   if curl --silent --show-error --fail --resolve efk-search-es-http.logging.svc:19201:127.0.0.1 --cacert "${TMP_DIR}/ca.crt" -u "elastic:${password}" "${ES_URL}/_ilm/policy/k8s-logs-policy" | jq -e '.["k8s-logs-policy"].policy.phases.hot.actions.rollover' >/dev/null; then pass "ILM rollover policy exists"; else fail "ILM rollover policy missing"; fi
   if curl --silent --show-error --fail --resolve efk-search-es-http.logging.svc:19201:127.0.0.1 --cacert "${TMP_DIR}/ca.crt" -u "elastic:${password}" "${ES_URL}/_alias/k8s-logs" | jq -e 'to_entries | length > 0' >/dev/null; then pass "k8s-logs write alias exists"; else fail "k8s-logs write alias missing"; fi
