@@ -19,7 +19,7 @@ From the repository root:
 ./scripts/deploy.sh
 ```
 
-The deployment script builds the API and worker images locally, loads them into the Kind cluster, then deploys the EFK stack and workloads. The script uses the current kubectl context; check `kubectl config current-context` before running it.
+The deployment script builds the API and worker images locally, loads them into the Kind cluster, then deploys the EFK stack and workloads. The script requires the `kind-efk-observability` kubectl context. Each readiness wait has a timeout; on failure, the script prints pod and event diagnostics. Elasticsearch must reach phase `Ready` and health `green`, and Kibana must reach health `green`.
 
 ## Submit a background job
 
