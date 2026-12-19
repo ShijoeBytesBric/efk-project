@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Deploy the EFK stack to the currently selected Kubernetes context.
+# Deploy the EFK stack to the local efk-observability Kind cluster.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ECK_VERSION="${ECK_VERSION:-3.6.0}"
 CLUSTER_NAME="efk-search"
+KIND_CLUSTER="efk-observability"
 ES_URL="https://efk-search-es-http.logging.svc:19200"
 TMP_DIR="$(mktemp -d)"
 PF_PID=""
@@ -19,24 +20,38 @@ trap cleanup EXIT
 require() { command -v "$1" >/dev/null 2>&1 || fail "Required command not found: $1"; }
 
 for cmd in kubectl curl jq openssl base64 docker kind; do require "$cmd"; done
+context="$(kubectl config current-context)" || fail "No Kubernetes context selected"
+[[ "${context}" == "kind-${KIND_CLUSTER}" ]] || fail "Expected context kind-${KIND_CLUSTER}, got ${context}. Select the local Kind cluster first."
 kubectl cluster-info >/dev/null 2>&1 || fail "kubectl cannot reach the current cluster. Create/start your Kind cluster first."
+
+# Keep waits bounded and print useful Kubernetes diagnostics on failure.
+wait_for() {
+  local namespace="$1" timeout="$2"
+  shift 2
+  log "Waiting in ${namespace} (timeout: ${timeout}): $*"
+  if ! kubectl -n "${namespace}" "$@" --timeout="${timeout}"; then
+    kubectl -n "${namespace}" get pods -o wide >&2 || true
+    kubectl -n "${namespace}" get events --sort-by=.lastTimestamp >&2 || true
+    fail "Readiness check failed in ${namespace}: $*"
+  fi
+}
 
 install_eck() {
   log "Installing ECK ${ECK_VERSION}"
   kubectl apply -f "https://download.elastic.co/downloads/eck/${ECK_VERSION}/crds.yaml"
   kubectl apply -f "https://download.elastic.co/downloads/eck/${ECK_VERSION}/operator.yaml"
-  kubectl -n elastic-system rollout status statefulset/elastic-operator --timeout=300s
+  wait_for elastic-system 300s rollout status statefulset/elastic-operator
 }
 
 deploy_core() {
-  log "Creating namespaces and deploying Elasticsearch"
-  kubectl apply -k "${ROOT_DIR}/k8s/namespaces"
+  log "Deploying Elasticsearch"
   kubectl apply -k "${ROOT_DIR}/k8s/elasticsearch"
-  kubectl -n logging wait --for=condition=Ready elasticsearch/${CLUSTER_NAME} --timeout=900s
+  wait_for logging 900s wait --for=jsonpath='{.status.phase}'=Ready "elasticsearch/${CLUSTER_NAME}"
+  wait_for logging 900s wait --for=jsonpath='{.status.health}'=green "elasticsearch/${CLUSTER_NAME}"
 
   log "Deploying Kibana"
   kubectl apply -k "${ROOT_DIR}/k8s/kibana"
-  kubectl -n logging wait --for=condition=Ready kibana/efk-kibana --timeout=600s
+  wait_for logging 600s wait --for=jsonpath='{.status.health}'=green kibana/efk-kibana
 }
 
 start_es_tunnel() {
@@ -104,16 +119,16 @@ deploy_collectors_and_workloads() {
   log "Building application images and loading them into Kind"
   docker build -t efk-api:dev "${ROOT_DIR}/apps/api"
   docker build -t efk-worker:dev "${ROOT_DIR}/apps/worker"
-  kind load docker-image efk-api:dev efk-worker:dev --name efk-observability
+  kind load docker-image efk-api:dev efk-worker:dev --name "${KIND_CLUSTER}"
 
   log "Deploying Fluent Bit and its minimal RBAC"
   kubectl apply -k "${ROOT_DIR}/k8s/fluent-bit"
-  kubectl -n logging rollout status daemonset/fluent-bit --timeout=300s
+  wait_for logging 300s rollout status daemonset/fluent-bit
 
   log "Deploying the API and background worker workloads"
   kubectl apply -k "${ROOT_DIR}/k8s/apps"
-  kubectl -n apps rollout status deployment/api --timeout=180s
-  kubectl -n apps rollout status deployment/worker --timeout=180s
+  wait_for apps 180s rollout status deployment/api
+  wait_for apps 180s rollout status deployment/worker
 }
 
 apply_security() {
@@ -121,7 +136,7 @@ apply_security() {
   kubectl apply -k "${ROOT_DIR}/k8s/security"
 }
 
-log "Starting EFK deployment"
+log "Starting EFK deployment on ${context}"
 kubectl apply -k "${ROOT_DIR}/k8s/namespaces"
 install_eck
 deploy_core
