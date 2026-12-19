@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Generate realistic API request logs; the worker emits background-job logs continuously.
+# Generate real API requests and background jobs for the EFK pipeline.
 set -euo pipefail
 DURATION="${1:-60}"
 [[ "${DURATION}" =~ ^[0-9]+$ ]] || { echo "Usage: $0 [duration_seconds]" >&2; exit 2; }
@@ -20,11 +20,16 @@ curl --silent --fail http://127.0.0.1:18080/health >/dev/null || {
   exit 1
 }
 
-printf '[generate-logs] Sending requests for %s seconds. Worker logs are generated continuously.\n' "${DURATION}"
+printf '[generate-logs] Creating API requests and worker jobs for %s seconds.\n' "${DURATION}"
 END=$((SECONDS + DURATION))
+COUNT=0
 while (( SECONDS < END )); do
-  curl --silent --output /dev/null http://127.0.0.1:18080/orders || true
-  curl --silent --output /dev/null http://127.0.0.1:18080/payments || true
+  COUNT=$((COUNT + 1))
+  curl --silent --show-error --output /dev/null --request POST \
+    --header 'Content-Type: application/json' \
+    --data "{\"item\":\"demo-item-${COUNT}\",\"quantity\":1}" \
+    http://127.0.0.1:18080/orders || true
+  curl --silent --output /dev/null http://127.0.0.1:18080/simulate/slow || true
   sleep 1
 done
-printf '[generate-logs] Complete. Query the k8s-logs data in Kibana Discover.\n'
+printf '[generate-logs] Submitted %s order jobs. Search service:api and service:worker in Kibana.\n' "${COUNT}"
