@@ -58,6 +58,8 @@ docs/
 runbooks/
 ```
 
+The Python applications use uv with independent lockfiles and isolated virtual environments. See [local testing](docs/getting-started.md#run-application-tests).
+
 ## Prerequisites
 
 - Docker, Kind and kubectl
@@ -94,6 +96,11 @@ Create a Kibana data view for `k8s-logs*` and select `@timestamp` as the time fi
 
 ```bash
 kubectl -n apps port-forward svc/api 8080:80
+```
+
+In another terminal:
+
+```bash
 curl -i -X POST http://localhost:8080/orders \
   -H 'Content-Type: application/json' \
   -d '{"item":"Laptop","quantity":1}'
