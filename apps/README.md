@@ -2,6 +2,8 @@
 
 The API and worker are separate Python containers. Application source and Dockerfiles live here; Kubernetes resources live under `k8s/apps`.
 
+Each application manages dependencies independently using `pyproject.toml` and `uv.lock`. See [Getting started](../docs/getting-started.md#run-application-tests) for local virtual environments and tests. Docker builds use uv in a separate builder stage and exclude development dependencies.
+
 ## Build and load into Kind
 
 From the repository root:
