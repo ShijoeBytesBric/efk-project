@@ -63,14 +63,24 @@ Create a Kibana data view matching `k8s-logs*` and use `@timestamp` as the time 
 
 ## Run application tests
 
+From the repository root, create an isolated tooling environment and install uv:
+
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install -r apps/api/requirements.txt pytest
-(cd apps/api && pytest)
-pip install -r apps/worker/requirements.txt httpx pytest
-(cd apps/worker && pytest)
+python -m pip install uv
+uv python install 3.12
 ```
+
+Each application has its own Python 3.12 virtual environment and committed lockfile:
+
+```bash
+(cd apps/api && env -u VIRTUAL_ENV uv sync --locked && env -u VIRTUAL_ENV uv run --locked python -m pytest)
+(cd apps/worker && env -u VIRTUAL_ENV uv sync --locked && env -u VIRTUAL_ENV uv run --locked python -m pytest)
+deactivate
+```
+
+Docker builds install only locked runtime dependencies; local virtual environments are excluded from build contexts.
 
 ## Verify and run the maintenance experiment
 
