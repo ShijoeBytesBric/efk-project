@@ -75,7 +75,7 @@ kind create cluster --name efk-observability --config kind-config.yaml
 ./scripts/verify.sh
 ```
 
-The deploy script builds the API and worker images locally, loads them into Kind, and deploys the stack. Check `kubectl config current-context` before running it.
+The deploy script requires the `kind-efk-observability` context. It waits for ECK to reconcile the current resource generation and checks authenticated Elasticsearch health before provisioning ingestion. It reuses Fluent Bit credentials and the existing ILM write alias on reruns, and loads content-tagged application images into Kind. Run traffic generation and verification to confirm ingestion; deployment readiness alone does not prove that logs are indexed.
 
 Port-forward Kibana:
 

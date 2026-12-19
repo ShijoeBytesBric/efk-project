@@ -19,7 +19,17 @@ From the repository root:
 ./scripts/deploy.sh
 ```
 
-The deployment script builds the API and worker images locally, loads them into the Kind cluster, then deploys the EFK stack and workloads. The script uses the current kubectl context; check `kubectl config current-context` before running it.
+The deployment script requires the `kind-efk-observability` kubectl context. It deploys ECK and the network policy, waits for the current Elasticsearch and Kibana generations to reconcile with green health, checks the authenticated Elasticsearch APIs, configures ingestion, then deploys Fluent Bit and the locally built applications. It uses ECK's own disruption budget, removing the legacy duplicate only after the ECK budget exists.
+
+Rerun the script after correcting a failed stage; it reuses existing credentials and a valid write alias. Application images use content-derived tags, and Fluent Bit rolls out when its configuration or Secret changes. Readiness waits and transient HTTP retries are bounded; failures stop the script instead of silently continuing. Do not run simultaneous deployments against the same cluster.
+
+To exercise the offline deployment regressions without Kubernetes or Docker:
+
+```bash
+bash scripts/tests/test-deploy.sh
+```
+
+These tests check readiness snapshots, HTTP status handling, credential reuse and alias initialization. They are not an end-to-end test.
 
 ## Submit a background job
 

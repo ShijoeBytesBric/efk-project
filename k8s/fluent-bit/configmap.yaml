@@ -53,8 +53,10 @@ data:
         Port                  9200
         Index                 k8s-logs
         Write_Operation       create
+        Generate_ID           On
         tls                   On
         tls.verify            On
+        tls.verify_hostname   On
         tls.ca_file           /fluent-bit/tls/ca.crt
         http_user             ${FLUENT_BIT_ES_USER}
         http_passwd           ${FLUENT_BIT_ES_PASSWORD}
