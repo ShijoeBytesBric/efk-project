@@ -75,7 +75,7 @@ kind create cluster --name efk-observability --config kind-config.yaml
 ./scripts/verify.sh
 ```
 
-The deploy script builds the API and worker images locally, loads them into Kind, and deploys the stack. Check `kubectl config current-context` before running it.
+The deploy script builds the API and worker images locally, loads them into Kind, and deploys the stack. It requires the `kind-efk-observability` kubectl context and waits for Elasticsearch to be Ready with green health and Kibana to be green before continuing.
 
 Port-forward Kibana:
 
