@@ -15,6 +15,9 @@ class FakeHTTP:
     async def post(self, *_args, **_kwargs):
         return FakeResponse()
 
+    async def aclose(self):
+        pass
+
 
 def test_health():
     with TestClient(app) as client:
