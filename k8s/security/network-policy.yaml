@@ -13,7 +13,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              name: logging
+              kubernetes.io/metadata.name: logging
           podSelector:
             matchExpressions:
               - key: app
@@ -21,7 +21,7 @@ spec:
                 values: ["fluent-bit"]
         - namespaceSelector:
             matchLabels:
-              name: logging
+              kubernetes.io/metadata.name: logging
           podSelector:
             matchLabels:
               kibana.k8s.elastic.co/name: efk-kibana
@@ -31,3 +31,10 @@ spec:
       ports:
         - protocol: TCP
           port: 9200
+    - from:
+        - podSelector:
+            matchLabels:
+              elasticsearch.k8s.elastic.co/cluster-name: efk-search
+      ports:
+        - protocol: TCP
+          port: 9300
