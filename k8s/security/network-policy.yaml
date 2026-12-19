@@ -1,0 +1,33 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: elasticsearch-ingress
+  namespace: logging
+spec:
+  podSelector:
+    matchLabels:
+      elasticsearch.k8s.elastic.co/cluster-name: efk-search
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              name: logging
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: ["fluent-bit"]
+        - namespaceSelector:
+            matchLabels:
+              name: logging
+          podSelector:
+            matchLabels:
+              kibana.k8s.elastic.co/name: efk-kibana
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: elastic-system
+      ports:
+        - protocol: TCP
+          port: 9200

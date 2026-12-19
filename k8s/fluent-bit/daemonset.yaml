@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: fluent-bit
+  namespace: logging
+  labels:
+    app: fluent-bit
+    component: log-collector
+spec:
+  selector:
+    matchLabels:
+      app: fluent-bit
+  template:
+    metadata:
+      labels:
+        app: fluent-bit
+        component: log-collector
+    spec:
+      serviceAccountName: fluent-bit
+      terminationGracePeriodSeconds: 30
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        runAsUser: 0
+      containers:
+        - name: fluent-bit
+          image: fluent/fluent-bit:3.1.2
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests:
+              memory: 100Mi
+              cpu: 100m
+            limits:
+              memory: 200Mi
+              cpu: 200m
+          env:
+            - name: FLUENT_BIT_ES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: fluent-bit-es-credentials
+                  key: username
+            - name: FLUENT_BIT_ES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: fluent-bit-es-credentials
+                  key: password
+          volumeMounts:
+            - name: config-volume
+              mountPath: /fluent-bit/etc/
+              readOnly: true
+            - name: varlogcontainers
+              mountPath: /var/log/containers
+              readOnly: true
+            - name: varlogpods
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: state
+              mountPath: /var/log/fluent-bit
+            - name: es-http-ca
+              mountPath: /fluent-bit/tls
+              readOnly: true
+      volumes:
+        - name: config-volume
+          configMap:
+            name: fluent-bit-config
+        - name: varlogcontainers
+          hostPath:
+            path: /var/log/containers
+            type: Directory
+        - name: varlogpods
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        - name: state
+          hostPath:
+            path: /var/lib/fluent-bit
+            type: DirectoryOrCreate
+        - name: es-http-ca
+          secret:
+            secretName: efk-search-es-http-certs-public
+            items:
+              - key: ca.crt
+                path: ca.crt
