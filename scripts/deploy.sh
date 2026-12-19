@@ -18,7 +18,7 @@ cleanup() {
 trap cleanup EXIT
 require() { command -v "$1" >/dev/null 2>&1 || fail "Required command not found: $1"; }
 
-for cmd in kubectl curl jq openssl base64; do require "$cmd"; done
+for cmd in kubectl curl jq openssl base64 docker kind; do require "$cmd"; done
 kubectl cluster-info >/dev/null 2>&1 || fail "kubectl cannot reach the current cluster. Create/start your Kind cluster first."
 
 install_eck() {
@@ -101,6 +101,11 @@ configure_ingestion() {
 }
 
 deploy_collectors_and_workloads() {
+  log "Building application images and loading them into Kind"
+  docker build -t efk-api:dev "${ROOT_DIR}/apps/api"
+  docker build -t efk-worker:dev "${ROOT_DIR}/apps/worker"
+  kind load docker-image efk-api:dev efk-worker:dev --name efk-observability
+
   log "Deploying Fluent Bit and its minimal RBAC"
   kubectl apply -k "${ROOT_DIR}/k8s/fluent-bit"
   kubectl -n logging rollout status daemonset/fluent-bit --timeout=300s

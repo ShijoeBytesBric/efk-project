@@ -2,7 +2,7 @@
 
 ## Requirements
 
-Install Docker, Kind, kubectl, curl, jq and openssl. The local cluster needs enough memory for three Elasticsearch pods (2 GiB each), Kibana, Fluent Bit and the sample workloads.
+Install Docker, Kind, kubectl, curl, jq, openssl and base64. The local cluster needs enough memory for three Elasticsearch pods (2 GiB each), Kibana, Fluent Bit and the sample workloads.
 
 ## Create the cluster
 
@@ -11,25 +11,42 @@ kind create cluster --name efk-observability --config kind-config.yaml
 kubectl get nodes
 ```
 
-## Deploy EFK
+## Deploy EFK and the applications
+
+From the repository root:
 
 ```bash
 ./scripts/deploy.sh
 ```
 
-The script installs the pinned ECK 3.6.0 operator, deploys Elasticsearch and Kibana 8.12.2, creates a random Fluent Bit service password, stores it in a Kubernetes Secret, configures the Elasticsearch role, ILM policy, index template and write alias, then deploys Fluent Bit and the two workloads. ECK 3.6 supports Kubernetes 1.32–1.37 and Elasticsearch/Kibana 8.x or 9.x; verify compatibility and update the pins deliberately when changing the stack.
+The deployment script builds the API and worker images locally, loads them into the Kind cluster, then deploys the EFK stack and workloads. The script uses the current kubectl context; check `kubectl config current-context` before running it.
 
-The script uses the current kubectl context. Check `kubectl config current-context` before running it.
+## Submit a background job
 
-## Generate and view logs
+Port-forward the API:
 
-The worker emits job events continuously. Generate API request events with:
+```bash
+kubectl -n apps port-forward svc/api 8080:80
+```
+
+In another terminal:
+
+```bash
+curl -i http://localhost:8080/health
+curl -i -X POST http://localhost:8080/orders \
+  -H 'Content-Type: application/json' \
+  -d '{"item":"Laptop","quantity":1}'
+```
+
+A successful submission returns HTTP 202 and an order ID only after the worker has accepted the job. The worker then processes it asynchronously. There is no persistent job store: queued jobs can be lost if the worker restarts, and the API does not provide durable order-status lookup.
+
+Generate a larger volume of traffic with:
 
 ```bash
 ./scripts/generate-logs.sh 60
 ```
 
-Port-forward Kibana:
+## View logs in Kibana
 
 ```bash
 kubectl -n logging port-forward svc/efk-kibana-kb-http 5601:5601
@@ -42,35 +59,37 @@ kubectl -n logging get secret efk-search-es-elastic-user \
   -o jsonpath='{.data.elastic}' | base64 --decode; echo
 ```
 
-Create a Kibana data view matching `k8s-logs*` and use `@timestamp` as the time field.
+Create a Kibana data view matching `k8s-logs*` and use `@timestamp` as the time field. Search for `service:api` and `service:worker`; useful events include `order_accepted`, `job_accepted`, `job_started` and `job_processed`.
 
-## Verify
+## Run application tests
+
+From the repository root, create an isolated tooling environment and install uv:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install uv
+uv python install 3.12
+```
+
+Each application has its own Python 3.12 virtual environment and committed lockfile:
+
+```bash
+(cd apps/api && env -u VIRTUAL_ENV uv sync --locked && env -u VIRTUAL_ENV uv run --locked python -m pytest)
+(cd apps/worker && env -u VIRTUAL_ENV uv sync --locked && env -u VIRTUAL_ENV uv run --locked python -m pytest)
+deactivate
+```
+
+Docker builds install only locked runtime dependencies; local virtual environments are excluded from build contexts.
+
+## Verify and run the maintenance experiment
 
 ```bash
 ./scripts/verify.sh
-```
-
-Verification checks namespaces, application rollouts, ECK readiness, Fluent Bit readiness, network controls, cluster health, ILM policy, write alias and the presence of indexed documents. Generate traffic before running it if the index is empty.
-
-## Controlled node maintenance test
-
-```bash
 ./scripts/chaos-node-drain.sh
-# Or specify a worker node:
-./scripts/chaos-node-drain.sh efk-observability-worker
 ```
 
-The script runs API traffic during the drain, waits for the API, worker and Fluent Bit to recover, and verifies that Elasticsearch indexed additional log documents. It uncordons the node on exit, including error exits.
-
-## Optional snapshot/restore drill
-
-Register a supported shared snapshot repository with Elasticsearch first (for example, an object-storage repository or a shared filesystem mounted on every Elasticsearch node). Then run:
-
-```bash
-EFK_SNAPSHOT_REPOSITORY=efk-backup ./scripts/restore-test.sh
-```
-
-The script creates a test index with known documents, snapshots it, deletes the index, restores it and verifies both document count and content. It removes the restored test index afterwards but leaves the snapshot in the repository. The repository itself is not provisioned by this local Kind project.
+The node-drain experiment is a controlled maintenance test, not a simulation of sudden power loss.
 
 ## Teardown
 
@@ -78,4 +97,4 @@ The script creates a test index with known documents, snapshots it, deletes the 
 kind delete cluster --name efk-observability
 ```
 
-This deletes the local cluster and its persistent volumes. Do not use this command against a shared or production cluster.
+This deletes the local cluster and its persistent volumes. Do not use it against a shared or production cluster.
