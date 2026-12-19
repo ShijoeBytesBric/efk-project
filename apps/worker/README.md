@@ -1,0 +1,1 @@
+Worker is an internal HTTP service. It accepts jobs into a bounded process-local queue and processes them asynchronously. It intentionally has no persistent storage; pending jobs can be lost on restart. See `docs/architecture.md` for the design and limitations.
