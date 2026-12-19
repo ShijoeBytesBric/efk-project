@@ -27,7 +27,7 @@ if kubectl -n logging wait --for=jsonpath='{.status.health}'=green kibana/efk-ki
 if kubectl -n logging rollout status daemonset/fluent-bit --timeout=5s >/dev/null 2>&1; then pass "Fluent Bit DaemonSet ready"; else fail "Fluent Bit DaemonSet not ready"; fi
 
 if kubectl -n logging get networkpolicy elasticsearch-ingress >/dev/null 2>&1; then pass "Elasticsearch NetworkPolicy exists"; else fail "Elasticsearch NetworkPolicy missing"; fi
-if kubectl -n logging get pdb elasticsearch >/dev/null 2>&1; then pass "Elasticsearch PDB exists"; else fail "Elasticsearch PDB missing"; fi
+if kubectl -n logging get pdb -o json | jq -e 'any(.items[].metadata.ownerReferences[]?; .kind == "Elasticsearch" and .name == "efk-search")' >/dev/null; then pass "ECK-managed Elasticsearch PDB exists"; else fail "ECK-managed Elasticsearch PDB missing"; fi
 
 password="$(kubectl -n logging get secret efk-search-es-elastic-user -o jsonpath='{.data.elastic}' 2>/dev/null | base64 --decode || true)"
 if [[ -z "${password}" ]]; then fail "could not retrieve Elasticsearch bootstrap credential"; else
