@@ -2,7 +2,7 @@
 
 ## Requirements
 
-Install Docker, Kind, kubectl, curl, jq, openssl and base64. The local cluster needs enough memory for three Elasticsearch pods (2 GiB each), Kibana, Fluent Bit and the sample workloads.
+Install Docker, Kind, kubectl, curl, jq, openssl and base64. The local cluster needs enough memory for three Elasticsearch pods (2 GiB each), Kibana, Fluent Bit and the sample workloads; 12 GiB or more of Docker memory is recommended. The deploy script checks Docker memory and the backing filesystem of every Kind node before applying resources. At least the Elasticsearch default low-watermark free space (15% of the filesystem, capped at 200 GiB) plus a 5 GiB lab reserve must be available; the standard Kind local-path storage location is assumed.
 
 ## Create the cluster
 
@@ -23,13 +23,17 @@ The deployment script requires the `kind-efk-observability` kubectl context. It 
 
 Rerun the script after correcting a failed stage; it reuses existing credentials and a valid write alias. Application images use content-derived tags, and Fluent Bit rolls out when its configuration or Secret changes. Readiness waits and transient HTTP retries are bounded; failures stop the script instead of silently continuing. Do not run simultaneous deployments against the same cluster.
 
+### Diagnose insufficient disk capacity
+
+If preflight fails, check `df -h /` and `docker system df`, then free space on the Docker storage filesystem or expand it. On a 953 GiB filesystem the check requires about 148 GiB free. Do not delete persistent volumes, prune unknown Docker volumes, or disable disk watermarks to bypass this failure. After freeing space, let existing Elasticsearch nodes recover and rerun deployment. The authenticated cluster health gate prints shard counts and disk diagnostics on HTTP 408; it allows normal shard relocation but rejects red/yellow health or missing nodes.
+
 To exercise the offline deployment regressions without Kubernetes or Docker:
 
 ```bash
 bash scripts/tests/test-deploy.sh
 ```
 
-These tests check readiness snapshots, HTTP status handling, credential reuse and alias initialization. They are not an end-to-end test.
+These tests check readiness snapshots, disk thresholds, HTTP status and health-timeout handling, credential reuse and alias initialization. They are not an end-to-end test.
 
 ## Submit a background job
 

@@ -41,6 +41,52 @@ fi
 unset -f curl
 log "PASS: HTTP 404 is allowed only when requested; permanent failures stop deployment"
 
+
+# Disk preflight respects the low watermark and headroom cap.
+gib=$((1024 * 1024))
+[[ "$(disk_required_kib "$((100 * gib))")" == "$((20 * gib))" ]]
+[[ "$(disk_required_kib "$((2000 * gib))")" == "$((205 * gib))" ]]
+(
+  kind() { printf '%s\n' node-1 node-2; }
+  docker() {
+    local free="$((160 * gib))"
+    if [[ "$2" == node-2 && "$DISK_FULL" == yes ]]; then free=$((12 * gib)); fi
+    printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n'
+    printf '/dev/mock %s 0 %s 0%% /var\n' "$((953 * gib))" "$free"
+  }
+  DISK_FULL=no
+  check_kind_disks
+  DISK_FULL=yes
+  if check_kind_disks; then fail "Accepted disk below the low watermark"; fi
+)
+log "PASS: disk preflight rejects insufficient capacity across Kind nodes"
+
+green='{"status":"green","timed_out":false,"number_of_nodes":3,"unassigned_shards":0,"relocating_shards":1}'
+printf '%s\n' "$green" > "$TMP_DIR/response.json"
+es_health_ready 3
+for change in '.timed_out=true' '.status="red"' '.number_of_nodes=2' '.unassigned_shards=1'; do
+  jq "$change" <<< "$green" > "$TMP_DIR/response.json"
+  if es_health_ready 3; then fail "Accepted invalid API health: $change"; fi
+done
+log "PASS: authenticated health allows normal relocation but rejects unhealthy or timed-out responses"
+
+# 408 is a health response, not permission to continue provisioning.
+if (
+  k() { printf '%s\n' '{"spec":{"nodeSets":[{"count":3}]}}'; }
+  es_request() {
+    [[ "$2" == /_cluster/health* ]] || fail "Unexpected API call after health timeout"
+    HTTP_STATUS=408
+    printf '%s\n' '{"status":"red","timed_out":true,"number_of_nodes":3,"unassigned_shards":1}' > "$TMP_DIR/response.json"
+  }
+  check_kind_disks() { return 1; }
+  diagnostics() { :; }
+  wait_es_api
+) > "$TMP_DIR/health-timeout.log" 2>&1; then fail "Accepted HTTP 408"; fi
+grep -q 'HTTP 408' "$TMP_DIR/health-timeout.log"
+grep -q '"unassigned_shards":1' "$TMP_DIR/health-timeout.log"
+grep -q 'did not reach green health' "$TMP_DIR/health-timeout.log"
+log "PASS: HTTP 408 prints shard diagnostics and stops deployment"
+
 # Mock API/Kubernetes calls to exercise ingestion rather than the real cluster.
 k() {
   case "$*" in
