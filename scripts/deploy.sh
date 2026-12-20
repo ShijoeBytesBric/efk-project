@@ -27,15 +27,67 @@ diagnostics() {
   k -n "$ns" get pods -o wide --request-timeout=10s >&2 || true
   k -n "$ns" get events --sort-by=.lastTimestamp --request-timeout=10s >&2 || true
 }
+# Kind local-path volumes normally live under /var/local-path-provisioner.
+# Check the backing filesystem inside each node, not the caller's root disk.
+# Elasticsearch 8.12 defaults: 85% low watermark capped at 200 GiB headroom.
+# Reserve another 5 GiB for images, system indices and lab growth.
+disk_required_kib() {
+  local total="$1" low cap=$((200 * 1024 * 1024))
+  low=$(((total * 15 + 99) / 100))
+  if (( low > cap )); then low=$cap; fi
+  printf '%s\n' "$((low + 5 * 1024 * 1024))"
+}
+check_node_disk() {
+  local node="$1" output total available required
+  if ! output="$(docker exec "$node" sh -c '
+    path=/var/local-path-provisioner
+    [ -d "$path" ] || path=/var
+    df -Pk "$path"
+  ')"; then
+    log "Cannot inspect disk capacity on $node"
+    return 1
+  fi
+  read -r total available < <(awk 'NR == 2 {print $2, $4}' <<< "$output") || return 1
+  if [[ ! "$total" =~ ^[1-9][0-9]*$ || ! "$available" =~ ^[0-9]+$ ]]; then
+    log "Cannot parse disk capacity on $node"
+    return 1
+  fi
+  required="$(disk_required_kib "$total")"
+  log "$node disk: $((available / 1024 / 1024)) GiB free; need at least $(((required + 1048575) / 1048576)) GiB (default ES low watermark + lab reserve)"
+  if (( available < required )); then return 1; fi
+}
+check_kind_disks() {
+  local nodes node failed=0
+  if ! nodes="$(kind get nodes --name "$KIND_CLUSTER")" || [[ -z "$nodes" ]]; then
+    log "Cannot enumerate Kind nodes"
+    return 1
+  fi
+  while IFS= read -r node; do
+    [[ -n "$node" ]] || continue
+    check_node_disk "$node" || failed=1
+  done <<< "$nodes"
+  if (( failed )); then
+    log "Insufficient or unverifiable Kind disk space. Inspect df -h and docker system df; free space before retrying. Do not delete PVCs or disable disk watermarks."
+    return 1
+  fi
+}
+warn_memory() {
+  local total
+  total="$(docker info --format '{{.MemTotal}}')" || return 0
+  if [[ "$total" =~ ^[0-9]+$ ]] && (( total < 12 * 1024 * 1024 * 1024 )); then
+    log "WARNING: Docker reports less than 12 GiB of total memory; the three-node lab may be resource constrained"
+  fi
+}
 preflight() {
   local cmd context
-  for cmd in kubectl curl jq openssl base64 docker kind sha256sum; do
+  for cmd in kubectl curl jq openssl base64 docker kind sha256sum awk; do
     command -v "$cmd" >/dev/null || fail "Required command not found: $cmd"
   done
   context="$(kubectl config current-context)"
   [[ "$context" == "$CONTEXT" ]] || fail "Expected context $CONTEXT, got $context"
   docker info >/dev/null || fail "Docker is unavailable"
-  kind get nodes --name "$KIND_CLUSTER" >/dev/null || fail "Kind cluster is unavailable"
+  check_kind_disks || fail "Disk preflight failed; no Kubernetes resources were changed"
+  warn_memory
   k cluster-info --request-timeout=15s >/dev/null || fail "Cannot reach $CONTEXT"
 }
 wait_rollout() {
@@ -81,6 +133,7 @@ wait_eck() {
   done
   k -n logging get "$resource" -o wide >&2 || true
   diagnostics logging
+  check_kind_disks || true
   fail "$resource did not reconcile to green health"
 }
 deploy_core() {
@@ -150,13 +203,30 @@ es_request() {
   fi
   fail "$method $path returned HTTP $status"
 }
+# Green with all expected nodes is sufficient; relocation may occur normally.
+es_health_ready() {
+  local expected="$1"
+  jq -e --argjson expected "$expected" '
+    .status == "green" and .timed_out == false
+    and .number_of_nodes == $expected and .unassigned_shards == 0
+  ' "$TMP_DIR/response.json" >/dev/null
+}
+report_es_health() {
+  jq -c '{status,timed_out,number_of_nodes,number_of_data_nodes,active_primary_shards,unassigned_shards,initializing_shards,relocating_shards}' \
+    "$TMP_DIR/response.json" >&2 || true
+}
 wait_es_api() {
   local expected_nodes
   expected_nodes="$(k -n logging get "$ES_RESOURCE" -o json | jq -er '[.spec.nodeSets[].count] | add')"
   log "Checking authenticated Elasticsearch cluster and security APIs"
-  es_request GET '/_cluster/health?wait_for_status=green&wait_for_no_initializing_shards=true&wait_for_no_relocating_shards=true&timeout=60s' 200
-  jq -e --argjson expected "$expected_nodes" '.status == "green" and .timed_out == false and .number_of_nodes == $expected' "$TMP_DIR/response.json" >/dev/null ||
-    fail "Elasticsearch API did not report green, stable cluster health"
+  es_request GET "/_cluster/health?wait_for_status=green&wait_for_nodes=$expected_nodes&timeout=30s" '200 408'
+  if [[ "$HTTP_STATUS" != 200 ]] || ! es_health_ready "$expected_nodes"; then
+    log "Elasticsearch health gate failed (HTTP $HTTP_STATUS); cluster health snapshot:"
+    report_es_health
+    check_kind_disks || true
+    diagnostics logging
+    fail "Elasticsearch did not reach green health with all expected nodes; inspect shard allocation and disk capacity before retrying"
+  fi
   es_request GET '/_security/_authenticate' 200
   jq -e '.username == "elastic"' "$TMP_DIR/response.json" >/dev/null ||
     fail "Elasticsearch authentication check failed"
@@ -199,8 +269,8 @@ deploy_collectors() {
   k apply -k "$ROOT_DIR/k8s/fluent-bit"
   # Mounted configuration and env-var Secrets are not rollout triggers by themselves.
   config_hash="$(k -n logging get configmap fluent-bit-config -o json | jq -cS '.data' | sha256sum)"
-  secret_uid="$(k -n logging get secret fluent-bit-es-credentials -o jsonpath='{.metadata.resourceVersion}')"
-  patch="$(jq -n --arg config "${config_hash%% *}" --arg secret "$secret_uid" \
+  secret_version="$(k -n logging get secret fluent-bit-es-credentials -o jsonpath='{.metadata.resourceVersion}')"
+  patch="$(jq -n --arg config "${config_hash%% *}" --arg secret "$secret_version" \
     '{spec:{template:{metadata:{annotations:{"efk.lab/config-hash":$config,"efk.lab/credentials-version":$secret}}}}}')"
   k -n logging patch daemonset fluent-bit --type=merge -p "$patch"
   wait_rollout logging daemonset/fluent-bit 300s
