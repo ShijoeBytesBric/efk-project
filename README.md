@@ -51,6 +51,7 @@ scripts/
   chaos-node-drain.sh
   restore-test.sh
 docs/
+  images/               # Demonstration screenshots
   architecture.md
   getting-started.md
   operations.md
@@ -107,6 +108,32 @@ curl -i -X POST http://localhost:8080/orders \
 ```
 
 The API returns HTTP 202 only after the worker accepts the job. See [Architecture](docs/architecture.md) for the job flow and limitations.
+
+## Demonstration
+
+### Kubernetes cluster health
+
+Elasticsearch and Kibana health, Fluent Bit DaemonSet pods, and application readiness.
+
+![Kubernetes cluster health](docs/images/cluster-health.png)
+
+### Deployment verification
+
+Results from the automated deployment and log-ingestion checks.
+
+![Deployment verification](docs/images/deployment-verification.png)
+
+### Centralized application logs
+
+Kibana Discover view of structured API and worker events collected through Fluent Bit.
+
+![Centralized application logs](docs/images/kibana-discover.png)
+
+### Cross-service request correlation
+
+API acceptance and worker processing events for the same request ID.
+
+![Cross-service request correlation](docs/images/request-correlation.png)
 
 ## Documentation
 
